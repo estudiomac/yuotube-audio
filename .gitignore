@@ -1,0 +1,10 @@
+# Ignore everything in the repo root
+*
+
+# Version this file
+!.gitignore
+
+# Allowlisted files
+!adl.py
+!requirements.txt
+!README.md
