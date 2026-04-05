@@ -1,96 +1,96 @@
 # adl — Audio Downloader & Splitter
 
-CLI-утилита для скачивания аудио с YouTube и автоматической нарезки на отдельные треки по паузам между ними.
+CLI utility for downloading audio from YouTube and automatically splitting it into separate tracks based on pauses between them.
 
-## Требования
+## Requirements
 
 - **Python 3.10+**
-- **ffmpeg** и **ffprobe** — установлены системно и доступны в PATH
-- **yt-dlp** — устанавливается через pip
+- **ffmpeg** and **ffprobe** — installed system-wide and available in `PATH`
+- **yt-dlp** — installed via `pip`
 
-## Установка
+## Installation
 
 ```bash
-# Клонировать репозиторий
+# Clone the repository
 git clone <repo-url> && cd yuotube-audio
 
-# Создать виртуальное окружение и установить зависимости
+# Create a virtual environment and install dependencies
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-## Быстрый старт
+## Quick Start
 
 ```bash
 source .venv/bin/activate
 
-# Скачать и нарезать аудио с YouTube
+# Download and split audio from YouTube
 python adl.py "https://www.youtube.com/watch?v=..."
 
-# Нарезать локальный файл
+# Split a local file
 python adl.py --no-download mix.m4a
 ```
 
-Сегменты сохраняются в `out/YYYY-MM-DD/segment_001.m4a`, `segment_002.m4a` и т.д.
+Segments are saved as `out/YYYY-MM-DD/segment_001.m4a`, `segment_002.m4a`, and so on.
 
-## Использование
+## Usage
 
 ```
-python adl.py [URL] [опции]
+python adl.py [URL] [options]
 ```
 
-### Основные опции
+### Main Options
 
-| Опция | Описание | По умолчанию |
+| Option | Description | Default |
 |---|---|---|
-| `URL` | Ссылка на YouTube-видео | — |
-| `--no-download FILE` | Не скачивать, нарезать локальный файл | — |
-| `-o`, `--output-dir DIR` | Базовая директория для результатов | `out` |
-| `--audio-format FORMAT` | Формат аудио: `m4a`, `mp3`, `opus`, `best` | `m4a` |
-| `--preset PRESET` | Пресет детекции пауз: `speech` или `music` | `speech` |
-| `--dry-run` | Показать сегменты без нарезки | — |
+| `URL` | YouTube video URL | — |
+| `--no-download FILE` | Skip download and split a local file | — |
+| `-o`, `--output-dir DIR` | Base output directory | `out` |
+| `--audio-format FORMAT` | Audio format: `m4a`, `mp3`, `opus`, `best` | `m4a` |
+| `--preset PRESET` | Silence detection preset: `speech` or `music` | `speech` |
+| `--dry-run` | Show segments without writing files | — |
 
-### Настройка детекции пауз
+### Silence Detection Tuning
 
-| Опция | Описание | По умолчанию |
+| Option | Description | Default |
 |---|---|---|
-| `--silence-db DB` | Порог тишины в дБ (чем ближе к 0, тем больше пауз найдётся) | из пресета |
-| `--min-silence-sec SEC` | Минимальная длительность паузы для разделения | из пресета |
-| `--min-segment-sec SEC` | Отбросить сегменты короче указанной длительности | `0.5` |
+| `--silence-db DB` | Silence threshold in dB (the closer to 0, the more pauses will be found) | from preset |
+| `--min-silence-sec SEC` | Minimum pause duration used for splitting | from preset |
+| `--min-segment-sec SEC` | Discard segments shorter than this duration | `0.5` |
 
-### Пресеты
+### Presets
 
-| Пресет | Порог (дБ) | Мин. пауза (сек) | Когда использовать |
+| Preset | Threshold (dB) | Min. pause (sec) | When to use |
 |---|---|---|---|
-| `speech` | -40 | 1.0 | Подкасты, лекции, речь |
-| `music` | -30 | 0.4 | Миксы, альбомы, DJ-сеты |
+| `speech` | -40 | 1.0 | Podcasts, lectures, spoken content |
+| `music` | -30 | 0.4 | Mixes, albums, DJ sets |
 
-Явные `--silence-db` и `--min-silence-sec` перекрывают значения пресета.
+Explicit `--silence-db` and `--min-silence-sec` values override the preset.
 
-### Дополнительные опции
+### Additional Options
 
-| Опция | Описание |
+| Option | Description |
 |---|---|
-| `--reencode` | Перекодировать сегменты (точнее нарезка, но медленнее) |
-| `--reencode-codec CODEC` | Кодек при `--reencode`: `aac`, `mp3`, `opus` (по умолчанию: `aac`) |
-| `--keep-temp` | Сохранить полный скачанный файл как `download_full.<ext>` |
+| `--reencode` | Re-encode segments (more accurate cuts, but slower) |
+| `--reencode-codec CODEC` | Codec used with `--reencode`: `aac`, `mp3`, `opus` (default: `aac`) |
+| `--keep-temp` | Keep the full downloaded file as `download_full.<ext>` |
 
-## Примеры
+## Examples
 
-### Нарезка музыкального микса с YouTube
+### Split a Music Mix from YouTube
 
 ```bash
 python adl.py "https://www.youtube.com/watch?v=abc123" --preset music
 ```
 
-### Предпросмотр нарезки (без создания файлов)
+### Preview the Split Without Writing Files
 
 ```bash
 python adl.py --no-download mix.m4a --preset music --dry-run
 ```
 
-Вывод:
+Output:
 ```
 Output directory: out/2026-04-06
 Dry run: 29 segment(s) would be created
@@ -103,17 +103,17 @@ Dry run: 29 segment(s) would be created
              Total coverage:    5855.68s
 ```
 
-### Тонкая настройка порога
+### Fine-Tune the Threshold
 
 ```bash
-# Более агрессивная нарезка (находит тихие моменты, не только полную тишину)
+# More aggressive splitting (finds quiet moments, not just complete silence)
 python adl.py --no-download mix.m4a --preset music --silence-db -25 --dry-run
 
-# Менее агрессивная (только явные паузы)
+# Less aggressive (only obvious pauses)
 python adl.py --no-download mix.m4a --preset music --silence-db -35 --dry-run
 ```
 
-### Нарезка в MP3 с перекодированием
+### Split to MP3 with Re-encoding
 
 ```bash
 python adl.py "https://www.youtube.com/watch?v=abc123" \
@@ -123,7 +123,7 @@ python adl.py "https://www.youtube.com/watch?v=abc123" \
   --reencode-codec mp3
 ```
 
-## Структура выходных файлов
+## Output File Structure
 
 ```
 out/
@@ -134,11 +134,11 @@ out/
     └── ...
 ```
 
-- Для каждого запуска создаётся поддиректория с датой (`YYYY-MM-DD`)
-- При повторном запуске в тот же день нумерация продолжается с первого свободного номера — существующие файлы не перезаписываются
+- Each run creates a date-based subdirectory (`YYYY-MM-DD`)
+- If you run it again on the same day, numbering continues from the first free index, and existing files are not overwritten
 
-## Как работает нарезка
+## How Splitting Works
 
-1. Аудио анализируется фильтром `ffmpeg silencedetect` — находятся все интервалы тишины
-2. Точка разреза ставится **посередине** каждого интервала тишины — это сохраняет fade out/fade in треков
-3. Сегменты извлекаются параллельно (до 8 потоков) через stream copy (быстро) или перекодирование (`--reencode`, точнее)
+1. The audio is analyzed with the `ffmpeg silencedetect` filter to find all silent intervals
+2. The cut point is placed at the **midpoint** of each silent interval, which preserves track fade-out and fade-in transitions
+3. Segments are extracted in parallel (up to 8 workers) using stream copy (fast) or re-encoding (`--reencode`, more accurate)
