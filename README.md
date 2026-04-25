@@ -48,7 +48,7 @@ python adl.py [URL] [options]
 | `--no-download FILE` | Skip download and split a local file | — |
 | `-o`, `--output-dir DIR` | Base output directory | `out` |
 | `--audio-format FORMAT` | Audio format: `m4a`, `mp3`, `opus`, `best` | `m4a` |
-| `--preset PRESET` | Silence detection preset: `speech` or `music` | `speech` |
+| `--preset PRESET` | Splitting preset: `speech`, `music`, or `chapters` | `speech` |
 | `--dry-run` | Show segments without writing files | — |
 
 ### Silence Detection Tuning
@@ -65,8 +65,11 @@ python adl.py [URL] [options]
 |---|---|---|---|
 | `speech` | -40 | 1.0 | Podcasts, lectures, spoken content |
 | `music` | -30 | 0.4 | Mixes, albums, DJ sets |
+| `chapters` | — | — | YouTube videos with chapter marks in the description |
 
-Explicit `--silence-db` and `--min-silence-sec` values override the preset.
+Explicit `--silence-db` and `--min-silence-sec` values override the preset (not applicable to `chapters`).
+
+The `chapters` preset extracts chapter timestamps from YouTube video metadata and cuts at those points. Segments are named by chapter title (e.g., `01 - My Kind of Wrong.m4a`). If no chapters are found, it falls back to silence detection with `speech` defaults.
 
 ### Additional Options
 
@@ -113,6 +116,27 @@ python adl.py --no-download mix.m4a --preset music --silence-db -25 --dry-run
 python adl.py --no-download mix.m4a --preset music --silence-db -35 --dry-run
 ```
 
+### Split by YouTube Chapters
+
+```bash
+python adl.py "https://www.youtube.com/watch?v=abc123" --preset chapters
+```
+
+Output:
+```
+out/2026-04-25/
+└── Video Title/
+    ├── 01 - My Kind of Wrong.m4a
+    ├── 02 - Chrome and Bone.m4a
+    ├── 03 - Same Damn Man.m4a
+    └── ...
+```
+
+Preview chapters without writing files:
+```bash
+python adl.py "https://www.youtube.com/watch?v=abc123" --preset chapters --dry-run
+```
+
 ### Split to MP3 with Re-encoding
 
 ```bash
@@ -127,11 +151,23 @@ python adl.py "https://www.youtube.com/watch?v=abc123" \
 
 ```
 out/
-└── 2026-04-06/
-    ├── segment_001.m4a
-    ├── segment_002.m4a
-    ├── segment_003.m4a
-    └── ...
+└── 2026-04-25/
+    ├── Video Title.m4a              # full source file
+    └── Video Title/
+        ├── track_01.m4a             # silence-based splitting
+        ├── track_02.m4a
+        └── ...
+```
+
+With `--preset chapters`:
+```
+out/
+└── 2026-04-25/
+    ├── Video Title.m4a
+    └── Video Title/
+        ├── 01 - Chapter Name.m4a
+        ├── 02 - Another Chapter.m4a
+        └── ...
 ```
 
 - Each run creates a date-based subdirectory (`YYYY-MM-DD`)
@@ -139,6 +175,13 @@ out/
 
 ## How Splitting Works
 
+**Silence-based** (`speech` / `music` presets):
 1. The audio is analyzed with the `ffmpeg silencedetect` filter to find all silent intervals
 2. The cut point is placed at the **midpoint** of each silent interval, which preserves track fade-out and fade-in transitions
 3. Segments are extracted in parallel (up to 8 workers) using stream copy (fast) or re-encoding (`--reencode`, more accurate)
+
+**Chapter-based** (`chapters` preset):
+1. Chapter timestamps are extracted from YouTube video metadata (parsed from the video description by yt-dlp)
+2. The audio is cut at exact chapter boundaries
+3. Each segment is named after the chapter title
+4. If no chapters are found, the tool falls back to silence-based splitting
