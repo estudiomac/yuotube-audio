@@ -264,8 +264,8 @@ def sanitize_filename(name: str) -> str:
     return name or "download"
 
 
-def download_youtube_audio(url: str, work_dir: Path, audio_format: str) -> tuple[Path, str]:
-    """Download audio and return (file_path, video_title)."""
+def download_youtube_audio(url: str, work_dir: Path, audio_format: str) -> tuple[Path, str, list[dict] | None]:
+    """Download audio and return (file_path, video_title, chapters)."""
     try:
         import yt_dlp
     except ImportError:
@@ -290,10 +290,13 @@ def download_youtube_audio(url: str, work_dir: Path, audio_format: str) -> tuple
     }
 
     title = "download"
+    chapters = None
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         if info and info.get("title"):
             title = sanitize_filename(info["title"])
+        if info and info.get("chapters"):
+            chapters = info["chapters"]
 
     matches = sorted(work_dir.glob("download.*"))
     if not matches:
@@ -302,7 +305,7 @@ def download_youtube_audio(url: str, work_dir: Path, audio_format: str) -> tuple
     out = matches[-1]
     if preferred == "m4a" and out.suffix.lower() in (".m4a", ".aac", ".mp4", ".m4v"):
         ensure_m4a_min_bitrate(out)
-    return out, title
+    return out, title, chapters
 
 
 def next_track_number(directory: Path, ext: str) -> int:
@@ -389,9 +392,9 @@ def main() -> None:
     )
     parser.add_argument(
         "--preset",
-        choices=tuple(PRESETS),
+        choices=(*PRESETS, "chapters"),
         default=None,
-        help="Silence-detection preset: 'speech' (-40 dB, 1.0 s) or 'music' (-30 dB, 0.4 s). Overridden by explicit --silence-db / --min-silence-sec.",
+        help="Splitting preset: 'speech' (-40 dB, 1.0 s), 'music' (-30 dB, 0.4 s), or 'chapters' (cut at YouTube chapter marks). Overridden by explicit --silence-db / --min-silence-sec.",
     )
     parser.add_argument(
         "--dry-run",
@@ -422,15 +425,16 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    preset = PRESETS[args.preset or "speech"]
+    silence_preset = PRESETS["speech" if args.preset in (None, "chapters") else args.preset]
     if args.silence_db is None:
-        args.silence_db = preset["silence_db"]
+        args.silence_db = silence_preset["silence_db"]
     if args.min_silence_sec is None:
-        args.min_silence_sec = preset["min_silence_sec"]
+        args.min_silence_sec = silence_preset["min_silence_sec"]
 
     _require_tools()
 
     work_dir: Path | None = None
+    chapters: list[dict] | None = None
     if args.no_download is not None:
         if not args.no_download.is_file():
             sys.stderr.write(f"error: file not found: {args.no_download}\n")
@@ -441,7 +445,7 @@ def main() -> None:
         if not args.url:
             parser.error("URL is required unless --no-download is set")
         work_dir = Path(tempfile.mkdtemp(prefix="yt_audio_"))
-        audio_path, base_name = download_youtube_audio(args.url, work_dir, args.audio_format)
+        audio_path, base_name, chapters = download_youtube_audio(args.url, work_dir, args.audio_format)
 
     try:
         now = datetime.now()
@@ -470,19 +474,37 @@ def main() -> None:
                 )
                 sys.exit(0)
 
-        silences = run_silencedetect(audio_path, args.silence_db, args.min_silence_sec)
-        segments = nonsilent_segments(silences, duration)
-        segments = [(a, b) for a, b in segments if (b - a) >= args.min_segment_sec]
+        # --- Determine segments: chapters or silence detection ---
+        chapter_titles: list[str | None] | None = None
+        use_chapters = args.preset == "chapters" and chapters
+        if use_chapters:
+            segments = [(ch["start_time"], ch["end_time"]) for ch in chapters]
+            chapter_titles = [ch.get("title") for ch in chapters]
+        else:
+            if args.preset == "chapters":
+                sys.stderr.write("note: no chapters found; falling back to silence detection.\n")
+            silences = run_silencedetect(audio_path, args.silence_db, args.min_silence_sec)
+            segments = nonsilent_segments(silences, duration)
+            segments = [(a, b) for a, b in segments if (b - a) >= args.min_segment_sec]
 
         if args.dry_run:
             total_audio = sum(b - a for a, b in segments)
             print(f"Output directory: {tracks_dir}")
-            print(f"Dry run: {len(segments)} segment(s) would be created")
-            print(f"{'#':>4}  {'Start':>10}  {'End':>10}  {'Duration':>10}")
-            print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}")
-            for i, (a, b) in enumerate(segments, start=1):
-                print(f"{i:>4}  {a:>10.2f}s  {b:>10.2f}s  {b-a:>9.2f}s")
-            print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}")
+            mode = "chapters" if use_chapters else "silence detection"
+            print(f"Dry run ({mode}): {len(segments)} segment(s) would be created")
+            if chapter_titles:
+                print(f"{'#':>4}  {'Start':>10}  {'End':>10}  {'Duration':>10}  Title")
+                print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}  {'─'*30}")
+                for i, ((a, b), title) in enumerate(zip(segments, chapter_titles), start=1):
+                    name = title or f"track_{i:02d}"
+                    print(f"{i:>4}  {a:>10.2f}s  {b:>10.2f}s  {b-a:>9.2f}s  {name}")
+                print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}  {'─'*30}")
+            else:
+                print(f"{'#':>4}  {'Start':>10}  {'End':>10}  {'Duration':>10}")
+                print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}")
+                for i, (a, b) in enumerate(segments, start=1):
+                    print(f"{i:>4}  {a:>10.2f}s  {b:>10.2f}s  {b-a:>9.2f}s")
+                print(f"{'─'*4}  {'─'*10}  {'─'*10}  {'─'*10}")
             print(f"{'':>4}  {'Total coverage:':>22}  {total_audio:>9.2f}s")
             sys.exit(0)
 
@@ -499,10 +521,18 @@ def main() -> None:
             sys.stdout.write(f"Wrote {dest}\n")
             sys.exit(0)
 
-        jobs = [
-            (i, start, end, tracks_dir / f"track_{i:02d}.{ext}")
-            for i, (start, end) in enumerate(segments, start=start_num)
-        ]
+        if chapter_titles:
+            jobs = []
+            for i, ((start, end), title) in enumerate(
+                zip(segments, chapter_titles), start=start_num
+            ):
+                name = sanitize_filename(title) if title else f"track_{i:02d}"
+                jobs.append((i, start, end, tracks_dir / f"{i:02d} - {name}.{ext}"))
+        else:
+            jobs = [
+                (i, start, end, tracks_dir / f"track_{i:02d}.{ext}")
+                for i, (start, end) in enumerate(segments, start=start_num)
+            ]
         errors: list[str] = []
 
         def _cut(job: tuple) -> tuple:
@@ -526,7 +556,7 @@ def main() -> None:
             sys.stderr.write(f"{len(errors)} segment(s) failed.\n")
             sys.exit(1)
 
-        if not silences and len(segments) == 1:
+        if not use_chapters and not silences and len(segments) == 1:
             sys.stderr.write(
                 "note: no silence intervals detected; single segment (full length).\n"
             )
