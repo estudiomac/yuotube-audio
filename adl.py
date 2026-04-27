@@ -169,10 +169,82 @@ def run_silencedetect(
     return parse_silence_intervals(combined)
 
 
+def align_cut_to_silence(
+    cut_point: float,
+    silences: list[tuple[float, float]],
+    search_window: float,
+    tail_pad: float,
+) -> float:
+    """Снять точку резки на хвост ближайшего интервала тишины.
+
+    Если в окне ±search_window от cut_point есть интервал (ss, se), вернёт
+    max(ss, se - tail_pad) — у предыдущего трека сохранится всё затухание,
+    а у следующего трека останется маленький tail_pad тишины перед началом.
+    Если рядом тишины нет, cut_point возвращается без изменений.
+    """
+    best: tuple[float, float] | None = None
+    best_dist = float("inf")
+    for ss, se in silences:
+        if ss <= cut_point <= se:
+            dist = 0.0
+        elif cut_point < ss:
+            dist = ss - cut_point
+        else:
+            dist = cut_point - se
+        if dist > search_window:
+            continue
+        if dist < best_dist:
+            best_dist = dist
+            best = (ss, se)
+    if best is None:
+        return cut_point
+    ss, se = best
+    return max(ss, se - tail_pad)
+
+
+def chapter_segments(
+    chapters: list[dict],
+    silences: list[tuple[float, float]],
+    search_window: float,
+    tail_pad: float,
+) -> tuple[list[tuple[float, float]], list[str | None]]:
+    """Build segments from YouTube chapter marks, snapping inner boundaries
+    to the tail of the nearest silence interval.
+
+    The very first start and the very last end are kept as-is (they're the
+    clip edges). Each internal boundary chapters[i].end_time becomes
+    align_cut_to_silence(end, silences, ...). If a snap would land at or
+    before the previous accepted cut (non-monotonic), we keep the original
+    chapter boundary instead.
+    """
+    titles = [ch.get("title") for ch in chapters]
+    raw_starts = [ch["start_time"] for ch in chapters]
+    raw_ends = [ch["end_time"] for ch in chapters]
+
+    boundaries = [raw_starts[0]]
+    for end in raw_ends[:-1]:
+        cut = align_cut_to_silence(end, silences, search_window, tail_pad)
+        if cut <= boundaries[-1]:
+            cut = end
+        boundaries.append(cut)
+    boundaries.append(raw_ends[-1])
+
+    segments = list(zip(boundaries[:-1], boundaries[1:]))
+    return segments, titles
+
+
 def nonsilent_segments(
-    silence: list[tuple[float, float]], total_duration: float
+    silence: list[tuple[float, float]],
+    total_duration: float,
+    tail_pad: float = 0.1,
 ) -> list[tuple[float, float]]:
-    """Split [0, total_duration] at midpoints of silence intervals."""
+    """Split [0, total_duration] at silence intervals, cutting near silence_end.
+
+    Cut sits at max(ss, se - tail_pad) so the previous segment keeps all of
+    its fade-out (audio that drops below the silencedetect threshold but is
+    still audible), while the next segment opens with tail_pad seconds of
+    pre-roll silence.
+    """
     if total_duration <= 0:
         return []
     merged: list[tuple[float, float]] = []
@@ -188,10 +260,10 @@ def nonsilent_segments(
     out: list[tuple[float, float]] = []
     cursor = 0.0
     for ss, se in merged:
-        mid = (ss + se) / 2
-        if cursor < mid:
-            out.append((cursor, mid))
-        cursor = mid
+        cut = max(ss, se - tail_pad)
+        if cursor < cut:
+            out.append((cursor, cut))
+        cursor = cut
     if cursor < total_duration:
         out.append((cursor, total_duration))
     return out
@@ -408,6 +480,26 @@ def main() -> None:
         help="Drop segments shorter than this (default: 0.5)",
     )
     parser.add_argument(
+        "--cut-tail-pad",
+        type=float,
+        default=0.1,
+        help=(
+            "Seconds of pre-roll silence to leave at the start of each new "
+            "segment. Cut sits at silence_end - tail_pad so the previous "
+            "segment keeps its full fade-out (default: 0.1)."
+        ),
+    )
+    parser.add_argument(
+        "--cut-search-window",
+        type=float,
+        default=3.0,
+        help=(
+            "Window (in seconds) around each chapter boundary or candidate "
+            "cut to search for a real silence interval to snap to "
+            "(default: 3.0)."
+        ),
+    )
+    parser.add_argument(
         "--keep-temp",
         action="store_true",
         help="Keep full source file in output dir as download_full<ext>",
@@ -478,13 +570,20 @@ def main() -> None:
         chapter_titles: list[str | None] | None = None
         use_chapters = args.preset == "chapters" and chapters
         if use_chapters:
-            segments = [(ch["start_time"], ch["end_time"]) for ch in chapters]
-            chapter_titles = [ch.get("title") for ch in chapters]
+            silences = run_silencedetect(
+                audio_path, args.silence_db, args.min_silence_sec
+            )
+            segments, chapter_titles = chapter_segments(
+                chapters,
+                silences,
+                args.cut_search_window,
+                args.cut_tail_pad,
+            )
         else:
             if args.preset == "chapters":
                 sys.stderr.write("note: no chapters found; falling back to silence detection.\n")
             silences = run_silencedetect(audio_path, args.silence_db, args.min_silence_sec)
-            segments = nonsilent_segments(silences, duration)
+            segments = nonsilent_segments(silences, duration, tail_pad=args.cut_tail_pad)
             segments = [(a, b) for a, b in segments if (b - a) >= args.min_segment_sec]
 
         if args.dry_run:

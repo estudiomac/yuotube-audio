@@ -6,5 +6,6 @@
 
 # Allowlisted files
 !adl.py
+!test_adl.py
 !requirements.txt
 !README.md
